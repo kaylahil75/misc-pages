@@ -133,6 +133,7 @@ jobs:
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
+      test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
@@ -487,6 +488,7 @@ jobs:
             /src/ghidra/**/*.test.ts
             /src/process/**/*.test.ts
             /src/windows/**/*.test.ts
+            ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -962,7 +964,10 @@ jobs:
             /*
             !/*/
             /.github/
-            /scripts/
+            ${{ env.SUITE_PASSED == 'true' && '/scripts/ci/' || '/scripts/' }}
+            /scripts/lib/cli-process-environment.mjs
+            /scripts/lib/test-projects.mjs
+            /scripts/verify/source-tokens.mjs
             /src/
             ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' && '!/src/*/' || '' }}
             /src/kernel/
@@ -1495,7 +1500,7 @@ jobs:
           CI_CURATED_WINDOWS_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: >-
-          npx vitest run --coverage.enabled=false
+          node scripts/run-exact-tests.mjs ci-windows-curated --coverage.enabled=false
           --reporter=default --reporter=./scripts/ci/test-timing-reporter.mjs
           src/process/capture/FilesystemSnapshot.test.ts
           tests/process-global/filesystemSnapshotFallbackCancellation.test.ts
