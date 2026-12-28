@@ -53,10 +53,15 @@ jobs:
         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
         startsWith(github.event.pull_request.head.ref, format('release-please--branches--{0}--', github.event.pull_request.base.ref))) }}
       PR_CLASSIFIER_INPUTS: |
-        /*
-        !/*/
-        /scripts/
-        /tests/
+        /.gitattributes
+        /.npmrc
+        /*.json
+        /*.[tj]s
+        /*.[cm][tj]s
+        /scripts/**/*.[tj]s
+        /scripts/**/*.[cm][tj]s
+        /tests/**/*.[tj]s
+        /tests/**/*.[cm][tj]s
         **/*.test.ts
         **/*.fixture*.ts
         /.github/
@@ -96,6 +101,7 @@ jobs:
       sqlite: ${{ steps.plan.outputs.sqlite }}
       runtime: ${{ steps.plan.outputs.runtime }}
       package: ${{ steps.plan.outputs.package }}
+      windows_suites: ${{ steps.plan.outputs.windows_suites }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
       apple_test_selection: ${{ steps.plan.outputs.apple_test_selection }}
@@ -141,7 +147,8 @@ jobs:
           sparse-checkout: |
             /.nvmrc
             /scripts/ci/
-            /scripts/lib/
+            /scripts/lib/docs-facts.mjs
+            /scripts/lib/test-projects.mjs
             /scripts/verify/source-tokens.mjs
             ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_CLASSIFIER_INPUTS || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -432,6 +439,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: &verifier-checkout
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            !/src/**/*.test.ts
+            !/tests/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -466,6 +481,12 @@ jobs:
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/website/public/contributors/avatars.png
+            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' && '!/src/**/*.test.ts' || '' }}
+            /src/application/Update.test.ts
+            /src/contracts/**/*.test.ts
+            /src/ghidra/**/*.test.ts
+            /src/process/**/*.test.ts
+            /src/windows/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -593,8 +614,8 @@ jobs:
         id: single_merge
         if: >-
           steps.selected.outcome == 'success' && matrix.shard == '1/1' &&
-          strategy['job-total'] == 1 &&
-          runner.arch == 'ARM64' && needs.build.outputs.windows_curated == 'false' &&
+          strategy['job-total'] == 1 && runner.arch == 'ARM64' &&
+          (needs.build.outputs.windows_curated == 'false' || needs.build.outputs.windows_curated == 'true') &&
           needs.changes.outputs.test_shadow_id == ''
         env: &fast-merge-env
           NODE_OPTIONS: "--max-semi-space-size=32"
@@ -615,13 +636,17 @@ jobs:
           CI_VERIFY_TEST_INVENTORY: "true"
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
           CI_APPLE_SELECTED: &apple-selected ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
+          CI_WINDOWS_SELECTED: &windows-selected ${{ needs.build.outputs.windows_curated == 'true' }}
         run: |
           node scripts/ci/test-report.mjs
           test -s test-results.xml
           test -s test-results.json
+          if [ ! -e .cache/ci-windows-test-files.json ]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: single_results
-        if: steps.single_inventory.outcome == 'success'
+        if: steps.single_inventory.outcome == 'success' && steps.single_inventory.outputs.ready == 'true'
         with:
           name: test-results
           compression-level: *report-compression
@@ -650,6 +675,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/
+            !/website/
+            /website/README.md
+            /website/public/assets/licenses/
+            !/src/**/*.test.ts
+            /src/process/**/*.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -922,11 +957,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: &prepare-report needs.changes.outputs.code == 'true' && success() && env.REPORT_READY != 'true'
         with:
+          sparse-checkout-cone-mode: false
           sparse-checkout: |
-            .github
-            scripts
-            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' && 'src/kernel' || 'src' }}
-            ${{ env.SUITE_PASSED == 'true' && 'tests/support' || 'tests' }}
+            /*
+            !/*/
+            /.github/
+            /scripts/
+            /src/
+            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' && '!/src/*/' || '' }}
+            /src/kernel/
+            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'full' && '!/src/**/*.test.ts' || '' }}
+            /tests/
+            ${{ env.SUITE_PASSED == 'true' && '!/tests/*/' || '' }}
+            /tests/support/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: *prepare-report
         with:
@@ -994,7 +1037,7 @@ jobs:
           CI_COMPARE_TEST_SHADOW: ${{ steps.shadow-download.outcome == 'success' }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
           CI_APPLE_SELECTED: *apple-selected
-          CI_WINDOWS_SELECTED: ${{ needs.build.outputs.windows_curated == 'true' }}
+          CI_WINDOWS_SELECTED: *windows-selected
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           node scripts/ci/test-report.mjs
@@ -1092,13 +1135,38 @@ jobs:
       - name: Compute Windows native cache key
         id: windows-native-key
         env:
-          SOURCE_HASH: ${{ hashFiles('native/windows/**', 'src/domain/windowsNativeArtifact*.ts', 'src/domain/dosMz*.ts', 'src/domain/peCoffHeader*.ts', 'src/domain/peOptionalHeader*.ts', 'src/domain/peSectionHeader*.ts', 'scripts/build-windows-native.mjs', 'scripts/verify-windows-native-artifact.mjs', 'scripts/lib/verifier-source-loader.mjs', 'tests/fixtures/windows-native-inspection-failure.cc', 'tests/fixtures/windows/processBoundary.cc', '.github/actions/windows-cross-compiler/action.yml', '.github/actions/ubuntu-archive/action.yml', '.github/actions/host-apt-packages/action.yml', 'package.json') }}
+          SOURCE_HASH: >-
+            ${{ hashFiles(
+              'native/windows/**', '.gitattributes', '.nvmrc', '.npmrc',
+              'src/domain/windowsNativeArtifact*.ts', 'src/domain/dosMz*.ts',
+              'src/domain/peCoffHeader*.ts', 'src/domain/peOptionalHeader*.ts', 'src/domain/peSectionHeader*.ts',
+              'src/domain/binaryContainer.ts', 'src/domain/keyedCollection.ts', 'src/domain/parseFailure.ts',
+              'src/domain/result.ts', 'src/domain/virtualFileMapping.ts',
+              'src/kernel/isSafeByteRange.ts', 'src/kernel/partitionPoint.ts',
+              'src/kernel/reportedSystemCode.ts', 'src/kernel/sha256Hex.ts',
+              'scripts/build-windows-native.mjs', 'scripts/verify-windows-native-artifact.mjs',
+              'scripts/lib/verifier-source-loader.mjs', 'tests/fixtures/windows-native-inspection-failure.cc',
+              'tests/fixtures/windows/processBoundary.cc', '.github/actions/windows-cross-compiler/action.yml',
+              '.github/actions/ubuntu-archive/action.yml', '.github/actions/host-apt-packages/action.yml'
+            ) }}
         run: |
+          package_hash="$(node -e '
+            const pkg = require("./package.json");
+            const { scripts } = pkg;
+            const build = "build:windows-native";
+            const verify = "verify:windows-native:artifact";
+            if (scripts?.[build] === "node scripts/build-windows-native.mjs" &&
+                scripts[verify] === "node scripts/verify-windows-native-artifact.mjs" &&
+                !Object.hasOwn(scripts, "pre" + build) && !Object.hasOwn(scripts, "post" + build)) {
+              pkg.scripts = { [build]: scripts[build], [verify]: scripts[verify] };
+            }
+            console.log(require("node:crypto").createHash("sha256").update(JSON.stringify(pkg)).digest("hex"));
+          ')"
           now="$(date -u +%s)"
           sweep_offset=$((23 * 3600 + 23 * 60))
           cache_day=$(( (now - sweep_offset) / 86400 ))
-          printf 'key=rea-windows-native-v4-%s-%s-%s-%s-%s-%s\n' \
-            "${RUNNER_OS}" "${RUNNER_ARCH}" "${ImageOS:-ubuntu}" "${ImageVersion:-rolling}" "${cache_day}" "${SOURCE_HASH}" \
+          printf 'key=rea-windows-native-v5-%s-%s-%s-%s-%s-%s-%s\n' \
+            "${RUNNER_OS}" "${RUNNER_ARCH}" "${ImageOS:-ubuntu}" "${ImageVersion:-rolling}" "${cache_day}" "${SOURCE_HASH:?}" "${package_hash}" \
             >> "${GITHUB_OUTPUT}"
       - name: Restore Windows native build outputs
         id: windows-native-cache
@@ -1243,6 +1311,7 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *portable-test-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -1304,6 +1373,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *verifier-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -1338,11 +1408,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.changes.outputs.package == 'true' && '["capabilities","package","portable","typecheck"]' || '["capabilities"]') }}
+        suite: ${{ fromJSON(needs.changes.outputs.windows_suites) }}
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *portable-test-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -1417,9 +1488,11 @@ jobs:
         if: matrix.suite == 'capabilities'
         run: node scripts/verify-windows-native-inspection.mjs
       - name: Run curated Windows capability tests
+        id: curated
         if: matrix.suite == 'capabilities' && needs.changes.outputs.package == 'true'
         env:
           REA_CI_WINDOWS_CURATED: "1"
+          CI_CURATED_WINDOWS_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: >-
           npx vitest run --coverage.enabled=false
@@ -1502,8 +1575,19 @@ jobs:
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($env:CI_CURATED_WINDOWS_SELECTION -and (Test-Path -LiteralPath test-timings.json)) {
+            $report = Get-Content -LiteralPath test-timings.json -Raw | ConvertFrom-Json
+            if ($report.selectionPassed -is [bool] -and $report.selectionPassed) {
+              'selection_passed=true' >> $env:GITHUB_OUTPUT
+            }
+          }
       - name: Run affected tests on Windows x64
-        if: matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != ''
+        if: >-
+          matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != '' &&
+          (steps.curated.outcome != 'success' || steps.curated.outputs.selection_passed != 'true')
         env:
           CI_TEST_SELECTION: ${{ needs.build.outputs.windows_test_selection }}
         run: >-
@@ -1606,6 +1690,21 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/website/artwork/*.png
+            !/website/locales/*/messages.po
+            !/website/locales/messages.pot
+            !/website/public/assets/**/*.jpg
+            !/website/public/assets/**/*.mp4
+            !/src/**/*.test.ts
+            /src/contracts/**/*.test.ts
+            /src/hopper/**/*.test.ts
+            !/tests/**/*.test.ts
+            /tests/boundary/providers/hopper/**/*.test.ts
+            /tests/conformance/readmeConsistency.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
